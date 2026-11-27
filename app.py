@@ -209,13 +209,11 @@ def buscar_alumnos():
 
 @app.route("/login", methods=["POST"])
 def login():
-    """!
-    @brief Valida las credenciales del administrador enviadas por formulario.
-    @return JSON con el resultado; 401 si las credenciales no son válidas.
-    """
     usuario = request.form.get("usuario", "")
     clave = request.form.get("clave", "")
-    if usuario == ADMIN_USUARIO and hashlib.md5(clave.encode()).hexdigest() == ADMIN_CLAVE_MD5:
+    usuario_ok = hmac.compare_digest(usuario, ADMIN_USUARIO)
+    clave_ok = check_password_hash(ADMIN_CLAVE_HASH, clave)
+    if usuario_ok and clave_ok:
         LOGIN_EXITOSOS.inc()
         return jsonify({"mensaje": "Bienvenido, administrador"})
     LOGIN_FALLIDOS.inc()
