@@ -149,12 +149,8 @@ def portada():
 
 @app.route("/hello")
 def hello():
-    """!
-    @brief Saluda al usuario cuyo nombre llega en el parámetro de URL «name».
-    @return Página HTML con el saludo.
-    """
     name = request.args.get("name", "visitante")
-    return f"<h1>Hola, {name}!</h1>"
+    return f"<h1>Hola, {escape(name)}!</h1>"
 
 
 @app.route("/health")
