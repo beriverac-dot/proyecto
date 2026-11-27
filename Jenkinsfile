@@ -1,7 +1,4 @@
 // Jenkinsfile - Pipeline de "Sistema Alumnos" (SecureDev · Evaluación Parcial 3 · OCY1102)
-//
-// Esta es la versión BASE: construye, prueba y despliega en producción.
-// Los marcadores  >>> [ETIQUETA]  indican dónde agregar las etapas de seguridad.
 pipeline {
     agent any
 
@@ -18,19 +15,20 @@ pipeline {
 
     environment {
         PIP_DISABLE_PIP_VERSION_CHECK = '1'
+        BANDIT_STATUS = '0'
+        PIPAUDIT_STATUS = '0'
+        ZAP_STATUS = '0'
     }
 
     stages {
         stage('Build') {
             steps {
                 script {
-                    // Versión = 1.0.<nº de build>+<commit corto>: une cada despliegue con su commit (trazabilidad)
                     def sha = sh(returnStdout: true, script: 'git rev-parse --short HEAD').trim()
                     env.APP_VERSION = "1.0.${env.BUILD_NUMBER}+${sha}"
                 }
                 echo "Versión de este build: ${env.APP_VERSION}"
                 sh 'git log -1 --format="Commit %h de %an: %s"'
-                // Cada build parte limpio: sin reportes viejos y con un entorno virtual nuevo
                 sh 'rm -rf .venv reports && mkdir -p reports'
                 sh 'python3 -m venv .venv'
                 sh '.venv/bin/pip install --quiet -r requirements.txt -r requirements-dev.txt'
@@ -49,12 +47,57 @@ pipeline {
             }
         }
 
-        // >>> [SEGURIDAD]: aquí van las etapas "Security Review (SAST)" y "Dependency Management"
+        // >>> [SEGURIDAD]: SAST con Bandit y SCA con pip-audit
+        stage('Security Review (SAST)') {
+            steps {
+                script {
+                    env.BANDIT_STATUS = sh(
+                        returnStatus: true,
+                        script: '/opt/herramientas/bin/bandit -r app.py -f json -o reports/bandit.json && /opt/herramientas/bin/bandit -r app.py'
+                    ).toString()
+                }
+                echo "Estado Bandit: ${env.BANDIT_STATUS}"
+            }
+        }
 
-        // >>> [ZAP]: aquí van las etapas "Deploy Staging" y "DAST - OWASP ZAP"
+        stage('Dependency Management') {
+            steps {
+                script {
+                    env.PIPAUDIT_STATUS = sh(
+                        returnStatus: true,
+                        script: '/opt/herramientas/bin/pip-audit -r requirements.txt -f json -o reports/pip-audit.json && /opt/herramientas/bin/pip-audit -r requirements.txt'
+                    ).toString()
+                }
+                echo "Estado pip-audit: ${env.PIPAUDIT_STATUS}"
+            }
+        }
 
+        // >>> [ZAP]: Despliegue en Staging (5001) y DAST con OWASP ZAP
+        stage('Deploy Staging') {
+            steps {
+                sh 'bash scripts/deploy.sh staging 5001'
+            }
+        }
+
+        stage('DAST - OWASP ZAP') {
+            steps {
+                script {
+                    env.ZAP_STATUS = sh(
+                        returnStatus: true,
+                        script: 'python3 scripts/zap_scan.py'
+                    ).toString()
+                }
+                echo "Estado OWASP ZAP: ${env.ZAP_STATUS}"
+            }
+        }
+
+        // >>> [GATE]: Solo despliega a Producción si SAST y DAST pasaron limpios (código 0)
         stage('Deploy Producción') {
-            // >>> [GATE]: aquí va la condición "when" que protege producción
+            when {
+                expression {
+                    return env.BANDIT_STATUS == '0' && env.ZAP_STATUS == '0'
+                }
+            }
             steps {
                 sh 'bash scripts/deploy.sh produccion 5000'
                 script { env.PRODUCCION = env.APP_VERSION }
@@ -64,7 +107,6 @@ pipeline {
 
     post {
         always {
-            // Registro de trazabilidad: build <-> versión <-> commit <-> pruebas <-> hallazgos <-> despliegue
             withEnv(["RESULTADO=${currentBuild.currentResult}"]) {
                 sh 'python3 scripts/trazabilidad.py'
             }
